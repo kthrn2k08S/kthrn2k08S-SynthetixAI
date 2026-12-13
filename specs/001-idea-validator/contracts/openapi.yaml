@@ -1,0 +1,517 @@
+openapi: 3.1.0
+info:
+  title: SynthetixAI Idea Validator API
+  version: 1.1.0
+  description: >
+    Contract-first REST + SSE interface for SynthetixAI multi-agent problem statement
+    and hackathon idea validation (5 parallel retrieval agents, 3 sequential debate
+    agents, 10 ranked recommendations, and live SSE progress streaming).
+servers:
+  - url: http://localhost:8000
+    description: Local FastAPI server
+paths:
+  /api/v1/health:
+    get:
+      summary: Health check
+      operationId: getHealth
+      responses:
+        "200":
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/v1/validations:
+    post:
+      summary: Start a multi-agent idea validation run
+      operationId: createValidation
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Client-generated UUID/intent key reused across retries of the same submission.
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 128
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ValidationCreateInput"
+      responses:
+        "202":
+          description: Validation run accepted and queued/running
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationAcceptedResponse"
+        "409":
+          description: Same Idempotency-Key is currently in flight
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIErrorResponse"
+        "422":
+          description: Validation error or Idempotency-Key reused with different payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIErrorResponse"
+        "429":
+          description: Rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIErrorResponse"
+
+  /api/v1/validations/{validationId}:
+    get:
+      summary: Retrieve validation run status and report (with paginated matched items)
+      operationId: getValidation
+      parameters:
+        - name: validationId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: pageSize
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: domain
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/SourceDomain"
+      responses:
+        "200":
+          description: Current validation run state and partial/complete report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationReportResponse"
+        "404":
+          description: Validation run not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIErrorResponse"
+
+  /api/v1/validations/{validationId}/events:
+    get:
+      summary: Stream real-time Server-Sent Events for 5-agent retrieval & 3-stage debate
+      operationId: streamValidationEvents
+      parameters:
+        - name: validationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: SSE stream of ValidationProgressEvent JSON payloads (replays history then streams live)
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          description: Validation run not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/APIErrorResponse"
+
+components:
+  schemas:
+    SourceDomain:
+      type: string
+      enum: [GITHUB, ACADEMIC, GOOGLE_SCHOLAR, PATENT, MARKET_NEWS]
+
+    AgentExecutionStatus:
+      type: string
+      enum: [PENDING, RUNNING, SUCCEEDED, EMPTY, FAILED, TIMED_OUT]
+
+    VerdictClassification:
+      type: string
+      enum: [ALREADY_SOLVED, UNSOLVED]
+
+    ValidationRunStatus:
+      type: string
+      enum:
+        - QUEUED
+        - RETRIEVING
+        - DEBATING_PROPONENT
+        - DEBATING_OPPONENT
+        - DEBATING_JUDGE
+        - COMPLETED
+        - FAILED
+
+    HealthResponse:
+      type: object
+      required: [status, llmProvider, version]
+      properties:
+        status:
+          type: string
+          enum: [OK]
+        llmProvider:
+          type: string
+          enum: [GEMINI, OPENAI]
+        version:
+          type: string
+
+    ValidationCreateInput:
+      type: object
+      additionalProperties: false
+      required: [problemStatement]
+      properties:
+        problemStatement:
+          type: string
+          minLength: 20
+          maxLength: 5000
+        focusArea:
+          type: string
+          maxLength: 120
+          nullable: true
+
+    ValidationAcceptedResponse:
+      type: object
+      required: [validationId, status, eventsUrl, resultUrl]
+      properties:
+        validationId:
+          type: string
+        status:
+          $ref: "#/components/schemas/ValidationRunStatus"
+        eventsUrl:
+          type: string
+        resultUrl:
+          type: string
+
+    PaginationMeta:
+      type: object
+      required: [page, pageSize, totalItems, totalPages]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+
+    RetrievedEvidenceItem:
+      type: object
+      required:
+        - evidenceId
+        - title
+        - sourceDomain
+        - canonicalUrl
+        - canonicalIdentifier
+        - summary
+        - similarityScore
+      properties:
+        evidenceId:
+          type: string
+        title:
+          type: string
+        sourceDomain:
+          $ref: "#/components/schemas/SourceDomain"
+        canonicalUrl:
+          type: string
+          format: uri
+        canonicalIdentifier:
+          type: string
+        summary:
+          type: string
+        similarityScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        publishedOrUpdatedAt:
+          type: string
+          nullable: true
+        metadata:
+          type: object
+          additionalProperties: true
+
+    AgentRetrievalSummary:
+      type: object
+      required: [sourceDomain, status, queryUsed, items, durationMs]
+      properties:
+        sourceDomain:
+          $ref: "#/components/schemas/SourceDomain"
+        status:
+          $ref: "#/components/schemas/AgentExecutionStatus"
+        queryUsed:
+          type: string
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RetrievedEvidenceItem"
+        durationMs:
+          type: integer
+          minimum: 0
+        errorMessage:
+          type: string
+          nullable: true
+
+    RetrievalSwarmResult:
+      type: object
+      required:
+        - agents
+        - aggregatedItems
+        - hasPartialFailures
+        - failedDomains
+        - totalDurationMs
+      properties:
+        agents:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/AgentRetrievalSummary"
+        aggregatedItems:
+          type: array
+          items:
+            $ref: "#/components/schemas/RetrievedEvidenceItem"
+        hasPartialFailures:
+          type: boolean
+        failedDomains:
+          type: array
+          items:
+            $ref: "#/components/schemas/SourceDomain"
+        totalDurationMs:
+          type: integer
+          minimum: 0
+
+    ProponentArgument:
+      type: object
+      required:
+        - role
+        - thesis
+        - supportingPoints
+        - feasibilityHighlights
+        - citedEvidenceIds
+      properties:
+        role:
+          type: string
+          enum: [PROPONENT]
+        thesis:
+          type: string
+        supportingPoints:
+          type: array
+          items:
+            type: string
+        feasibilityHighlights:
+          type: array
+          items:
+            type: string
+        citedEvidenceIds:
+          type: array
+          items:
+            type: string
+
+    OpponentArgument:
+      type: object
+      required:
+        - role
+        - thesis
+        - flawsAndRisks
+        - saturationSignals
+        - duplicateProjects
+        - rebuttalToProponent
+        - citedEvidenceIds
+      properties:
+        role:
+          type: string
+          enum: [OPPONENT]
+        thesis:
+          type: string
+        flawsAndRisks:
+          type: array
+          items:
+            type: string
+        saturationSignals:
+          type: array
+          items:
+            type: string
+        duplicateProjects:
+          type: array
+          items:
+            type: string
+        rebuttalToProponent:
+          type: string
+        citedEvidenceIds:
+          type: array
+          items:
+            type: string
+
+    MatchedPriorArt:
+      type: object
+      required:
+        - evidenceId
+        - title
+        - sourceDomain
+        - canonicalUrl
+        - canonicalIdentifier
+        - summary
+        - similarityScore
+        - overlapReason
+      properties:
+        evidenceId:
+          type: string
+        title:
+          type: string
+        sourceDomain:
+          $ref: "#/components/schemas/SourceDomain"
+        canonicalUrl:
+          type: string
+          format: uri
+        canonicalIdentifier:
+          type: string
+        summary:
+          type: string
+        similarityScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        overlapReason:
+          type: string
+
+    ActionableRecommendation:
+      type: object
+      required: [rank, title, action, differentiationImpact]
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+          maximum: 10
+        title:
+          type: string
+        action:
+          type: string
+        differentiationImpact:
+          type: string
+
+    ValidationVerdict:
+      type: object
+      required:
+        - role
+        - overallSimilarityPercentage
+        - viabilityNoveltyRating
+        - verdict
+        - verdictRationale
+        - matchedItems
+        - recommendations
+        - judgeSynthesis
+      properties:
+        role:
+          type: string
+          enum: [JUDGE]
+        overallSimilarityPercentage:
+          type: integer
+          minimum: 0
+          maximum: 100
+        viabilityNoveltyRating:
+          type: integer
+          minimum: 1
+          maximum: 10
+        verdict:
+          $ref: "#/components/schemas/VerdictClassification"
+        verdictRationale:
+          type: string
+        matchedItems:
+          type: array
+          items:
+            $ref: "#/components/schemas/MatchedPriorArt"
+        recommendations:
+          type: array
+          minItems: 10
+          maxItems: 10
+          items:
+            $ref: "#/components/schemas/ActionableRecommendation"
+        judgeSynthesis:
+          type: string
+
+    ValidationReportResponse:
+      type: object
+      required: [validationId, problemStatement, status, createdAt]
+      properties:
+        validationId:
+          type: string
+        problemStatement:
+          type: string
+        status:
+          $ref: "#/components/schemas/ValidationRunStatus"
+        createdAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        retrieval:
+          $ref: "#/components/schemas/RetrievalSwarmResult"
+          nullable: true
+        proponent:
+          $ref: "#/components/schemas/ProponentArgument"
+          nullable: true
+        opponent:
+          $ref: "#/components/schemas/OpponentArgument"
+          nullable: true
+        verdict:
+          $ref: "#/components/schemas/ValidationVerdict"
+          nullable: true
+        matchedItemsPagination:
+          $ref: "#/components/schemas/PaginationMeta"
+          nullable: true
+        error:
+          $ref: "#/components/schemas/APIErrorDetail"
+          nullable: true
+
+    APIErrorDetail:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+        requestId:
+          type: string
+          nullable: true
+
+    APIErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/APIErrorDetail"

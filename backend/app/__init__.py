@@ -1,0 +1,1 @@
+"""SynthetixAI backend package."""

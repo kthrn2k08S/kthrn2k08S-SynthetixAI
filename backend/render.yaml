@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: synthetixai-backend
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install .
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_JUDGE_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_DEBATE_MODEL
+        value: gemini-3.1-flash-lite
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: JUDGE_LLM_PROVIDER
+        sync: false
+      - key: JUDGE_API_KEY
+        sync: false
+      - key: JUDGE_BASE_URL
+        sync: false
+      - key: JUDGE_MODEL
+        sync: false
+      - key: FALLBACK_API_KEY
+        sync: false
+      - key: FALLBACK_BASE_URL
+        sync: false
+      - key: FALLBACK_MODEL
+        value: llama-3.3-70b-versatile
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: PATENTSVIEW_API_KEY
+        sync: false
+      - key: SERPER_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
